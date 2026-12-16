@@ -1,6 +1,8 @@
 // A radar chart with one draggable handle per axis, for setting a 0-100 weight per stat.
 // Axes are split evenly between the right half (offence) and the left half (defence).
 
+import { t } from '../i18n.ts';
+
 const NS = 'http://www.w3.org/2000/svg';
 const STEP = 5;
 
@@ -34,6 +36,8 @@ function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, 
 export class Radar {
   private readonly svg: SVGSVGElement;
   private readonly onChange: (axis: string, value: number) => void;
+  /** The text shown for an axis. */
+  private readonly label: (axis: string) => string;
   private axes: string[] = [];
   private values: number[] = [];
   private shape!: SVGPolygonElement;
@@ -41,9 +45,10 @@ export class Radar {
   private valueLabels: SVGTSpanElement[] = [];
   private layout: Layout = LAYOUTS.wide;
 
-  constructor(container: HTMLElement, onChange: (axis: string, value: number) => void) {
+  constructor(container: HTMLElement, onChange: (axis: string, value: number) => void, label: (axis: string) => string = (a) => a) {
     this.onChange = onChange;
-    this.svg = el('svg', { class: 'radar-svg', role: 'group', 'aria-label': 'Stat priorities' }, container);
+    this.label = label;
+    this.svg = el('svg', { class: 'radar-svg', role: 'group', 'aria-label': t.statPriorities }, container);
     new ResizeObserver(([entry]) => {
       const layout = entry.contentRect.width < COMPACT_BELOW ? LAYOUTS.compact : LAYOUTS.wide;
       if (layout === this.layout || !entry.contentRect.width) return;
@@ -91,8 +96,8 @@ export class Radar {
     this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     this.svg.style.setProperty('--radar-font', `${font}px`);
     const n = this.axes.length;
-    el('text', { x: w - 8, y: 18, 'text-anchor': 'end', class: 'radar-side' }, this.svg).textContent = 'Offence';
-    el('text', { x: 8, y: 18, class: 'radar-side' }, this.svg).textContent = 'Defence';
+    el('text', { x: w - 8, y: 18, 'text-anchor': 'end', class: 'radar-side' }, this.svg).textContent = t.offence;
+    el('text', { x: 8, y: 18, class: 'radar-side' }, this.svg).textContent = t.defence;
     el('line', { x1: cx, y1: cy - r - 10, x2: cx, y2: cy + r + 10, class: 'radar-divider' }, this.svg);
     for (const f of [0.25, 0.5, 0.75, 1]) {
       const points = this.axes.map((_, i) => this.point(i, f).join(',')).join(' ');
@@ -108,20 +113,20 @@ export class Radar {
       const cos = Math.cos(this.angle(i));
       const anchor = Math.abs(cos) < 0.2 ? 'middle' : cos > 0 ? 'start' : 'end';
       // Multi-line labels are centred vertically on the axis end.
-      const lines = wrap(name, this.layout.wrap);
+      const lines = wrap(this.label(name), this.layout.wrap);
       const label = el('text', { x: lx, y: ly + font * 0.35 - (lines.length - 1) * font * 0.55, 'text-anchor': anchor, class: 'radar-label' }, this.svg);
       lines.forEach((line, k) => {
         el('tspan', k ? { x: lx, dy: font * 1.1 } : {}, label).textContent = `${line} `;
       });
       this.valueLabels.push(el('tspan', { class: 'radar-value' }, label));
 
-      const g = el('g', { class: 'radar-handle', tabindex: 0, role: 'slider', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100 }, this.svg);
+      const g = el('g', { class: 'radar-handle', tabindex: 0, role: 'slider', 'aria-label': this.label(name), 'aria-valuemin': 0, 'aria-valuemax': 100 }, this.svg);
       el('circle', { r: hit, class: 'hit' }, g);
       el('circle', { r: 7, class: 'dot' }, g);
       this.bindHandle(g, i);
       return g;
     });
-    this.svg.setAttribute('aria-label', `Stat priorities, ${n} stats`);
+    this.svg.setAttribute('aria-label', t.statPrioritiesCount(n));
   }
 
   private bindHandle(g: SVGGElement, i: number): void {

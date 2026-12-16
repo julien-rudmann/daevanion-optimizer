@@ -31,7 +31,7 @@ does it locally (restart the dev server after changing it), `render.yaml` rewrit
 | `npm test` | Unit tests, including a check of every CSV in `data/` |
 | `npm run build` | Type check, tests, then a production build in `dist/` |
 | `npm run preview` | Serves the production build locally |
-| `npm run import:boards` | Re-imports the boards from the official AION 2 site |
+| `npm run import:boards` | Re-imports the boards from the official AION 2 site, with their French names (`data/i18n/fr.json`) |
 | `npm run import:icons` | Downloads any missing skill icons |
 
 ## WebStorm

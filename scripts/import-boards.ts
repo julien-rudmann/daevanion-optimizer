@@ -8,6 +8,9 @@
 // finds one level-45 character per class through the site's character search and reads their
 // boards: the layout and values are the same for every character of a class, only which nodes
 // are open differs. Only boards listed in data/boards.csv are imported. Re-run after a patch.
+//
+// The same boards read in French give the French class, stat and skill names, written to
+// data/i18n/fr.json for the French version of the page. The CSVs keep the English names.
 // The endpoints can change without notice; the script fails loudly if they do.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +19,7 @@ const SITE = 'https://aion2.plaync.com';
 const SEARCH = 'https://api-search.plaync.com/aion2global/search/v2/character';
 const REGION = 'eu';
 const LANG = 'en-US';
+const FR = 'fr-FR';
 const DATA_DIR = join(import.meta.dirname, '..', 'data');
 const SOURCE_CENTRE = 8; // their grids are 15x15 (1-based), smaller boards centred in them
 const PAUSE_MS = 400; // between requests, to go easy on their servers
@@ -45,6 +49,14 @@ interface Node {
   effectList: { desc: string }[];
 }
 
+/** French names keyed by the English ones the app uses. */
+interface French {
+  classes: Record<string, string>;
+  stats: Record<string, string>;
+  /** Per class id: skill names. */
+  skills: Record<string, Record<string, string>>;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // The site now and then answers 404 to a request that works a moment later, so retry a few times.
@@ -65,6 +77,30 @@ function stat(desc: string): string {
   return `${name} ${+m[2]}${m[3]}`;
 }
 
+/** "Max HP +100" / "Combat Speed +1.5%" -> "Max HP" / "Combat Speed". */
+const statName = (desc: string): string => stat(desc).replace(/ [\d.]+%?$/, '');
+
+/** "Wave Blow +1" -> "Wave Blow". */
+const skillOf = (n: Node): string => n.effectList[0].desc.replace(/ \+1$/, '');
+
+/**
+ * Pairs a node with the same node read in French. Stats take the French node title, as the game
+ * shows it ("ATQ" rather than the effect's "ATQ supplémentaire"); a node with several stats is
+ * titled "A, B", split to match its effects. Names seen on single-stat nodes win.
+ */
+function addFrench(fr: French, classId: string, en: Node, frNode: Node, multi: Map<string, string>): void {
+  if (en.type === 'SkillLevel') {
+    (fr.skills[classId] ??= {})[skillOf(en)] = skillOf(frNode);
+  } else if (en.type === 'Stat') {
+    const titles = frNode.name.split(', ');
+    en.effectList.forEach((e, i) => {
+      const name = titles.length === en.effectList.length ? titles[i] : frNode.effectList[i].desc.replace(/ \+[\d.]+%?$/, '');
+      if (en.effectList.length === 1) fr.stats[statName(e.desc)] = name;
+      else multi.set(statName(e.desc), name);
+    });
+  }
+}
+
 function cell(n: Node): string {
   if (n.type === 'Start') return 'S';
   const prefix = GRADE_PREFIX[n.grade];
@@ -83,6 +119,15 @@ const { pcDataList } = await get<{ pcDataList: { id: number; classText: string }
   `${SITE}/${LANG.toLowerCase()}/api/gameinfo/pcdata?lang=${LANG}&region=${REGION}`,
 );
 const classOf = new Map(pcDataList.map((p) => [p.id, p.classText]));
+const french: French = { classes: {}, stats: {}, skills: {} };
+const multiStats = new Map<string, string>();
+const { pcDataList: frClasses } = await get<{ pcDataList: { id: number; classText: string }[] }>(
+  `${SITE}/${FR.toLowerCase()}/api/gameinfo/pcdata?lang=${FR}&region=${REGION}`,
+);
+for (const p of frClasses) {
+  const en = classOf.get(p.id);
+  if (en) french.classes[en.toLowerCase()] = p.classText;
+}
 const classes = [...new Set(classOf.values())];
 
 // One level-45 character per class, from searches for common letters.
@@ -128,6 +173,9 @@ for (const cls of classes.filter((c) => reference.has(c))) {
     const board = info.daevanion.boardList.find((b) => b.name.toLowerCase() === meta.name.toLowerCase());
     if (!board) throw new Error(`${cls} has no board "${meta.name}"`);
     const { nodeList } = await get<{ nodeList: Node[] }>(`${SITE}/api/character/daevanion/detail?${q}&boardId=${board.id}`);
+    const frQ = q.replace(`lang=${LANG}`, `lang=${FR}`);
+    const { nodeList: frNodes } = await get<{ nodeList: Node[] }>(`${SITE}/api/character/daevanion/detail?${frQ}&boardId=${board.id}`);
+    const frAt = new Map(frNodes.map((n) => [`${n.row},${n.col}`, n]));
 
     // Crop to the smallest square around the centre that holds every node.
     const used = nodeList.filter((n) => n.type !== 'None');
@@ -138,10 +186,17 @@ for (const cls of classes.filter((c) => reference.has(c))) {
       if (n.type !== 'Start' && GRADE_COST[n.grade] === undefined) throw new Error(`Unknown grade "${n.grade}"`);
       const text = cell(n);
       grid[n.row - SOURCE_CENTRE + half][n.col - SOURCE_CENTRE + half] = text;
-      if (n.type === 'Stat') for (const e of n.effectList) statNames.add(stat(e.desc).replace(/ [\d.]+%?$/, ''));
+      if (n.type === 'Stat') for (const e of n.effectList) statNames.add(statName(e.desc));
+      const frNode = frAt.get(`${n.row},${n.col}`);
+      if (!frNode || frNode.type !== n.type) throw new Error(`${cls} ${meta.name}: French node at ${n.row},${n.col} doesn't match`);
+      addFrench(french, cls.toLowerCase(), n, frNode, multiStats);
     }
     writeFileSync(join(dir, `${meta.id}.csv`), grid.map((r) => r.join(',')).join('\n') + '\n');
   }
   console.log(`${cls}: ${boardList.length} boards`);
 }
 console.log(`Stats on the boards: ${[...statNames].sort().join(', ')}`);
+for (const [en, name] of multiStats) french.stats[en] ??= name;
+mkdirSync(join(DATA_DIR, 'i18n'), { recursive: true });
+writeFileSync(join(DATA_DIR, 'i18n', 'fr.json'), JSON.stringify(french, null, 2) + '\n');
+console.log(`French names: ${Object.keys(french.stats).length} stats, skills for ${Object.keys(french.skills).length} classes`);

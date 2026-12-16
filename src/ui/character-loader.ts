@@ -2,6 +2,7 @@
 // hand it to the planner. The last region and server are remembered.
 import { fetchCharacter, fetchServers, REGIONS, searchCharacters, type CharacterHit, type OfficialCharacter } from '../official.ts';
 import { loadLookup, saveLookup } from '../storage.ts';
+import { className, t } from '../i18n.ts';
 import { esc } from './html.ts';
 
 export class CharacterLoader {
@@ -15,18 +16,18 @@ export class CharacterLoader {
     this.onLoad = onLoad;
     const saved = loadLookup();
     root.innerHTML = `
-      <h2>Load a character</h2>
+      <h2>${t.loadTitle}</h2>
       <form class="loader-form" data-form>
-        <label>Region
+        <label>${t.region}
           <select data-region>${REGIONS.map(
-            (r) => `<option value="${r.id}" ${r.id === saved.region ? 'selected' : ''}>${r.name}</option>`,
+            (r) => `<option value="${r.id}" ${r.id === saved.region ? 'selected' : ''}>${t.regions[r.id] ?? r.name}</option>`,
           ).join('')}</select>
         </label>
-        <label>Server <select data-server><option value="">All servers</option></select></label>
-        <label class="grow">Character <input type="search" data-name placeholder="Name" autocomplete="off" required /></label>
-        <button type="submit" class="primary">Find</button>
+        <label>${t.server} <select data-server><option value="">${t.allServers}</option></select></label>
+        <label class="grow">${t.character} <input type="search" data-name placeholder="${t.namePlaceholder}" autocomplete="off" required /></label>
+        <button type="submit" class="primary">${t.find}</button>
       </form>
-      <p class="hint" data-status role="status">Loads the boards and skill levels from the character's page on the official AION 2 site.</p>
+      <p class="hint" data-status role="status">${t.loaderHint}</p>
       <ul class="loader-results" data-results></ul>`;
     this.bind();
     void this.loadServers(saved.serverId);
@@ -49,14 +50,14 @@ export class CharacterLoader {
 
   private async loadServers(selected?: number): Promise<void> {
     const select = this.root.querySelector<HTMLSelectElement>('[data-server]')!;
-    select.innerHTML = '<option value="">All servers</option>';
+    select.innerHTML = `<option value="">${t.allServers}</option>`;
     try {
       const servers = await fetchServers(this.region);
       select.innerHTML += servers
         .map((s) => `<option value="${s.serverId}" ${s.serverId === selected ? 'selected' : ''}>${esc(s.serverName)}</option>`)
         .join('');
     } catch (e) {
-      this.status(`${(e as Error).message} Character loading isn't available right now.`, true);
+      this.status(t.loadingUnavailable((e as Error).message), true);
     }
   }
 
@@ -65,7 +66,7 @@ export class CharacterLoader {
     const results = this.root.querySelector<HTMLElement>('[data-results]')!;
     results.replaceChildren();
     if (!name) return;
-    this.status('Searching…');
+    this.status(t.searching);
     try {
       this.hits = await searchCharacters(this.region, name, this.serverId);
     } catch (e) {
@@ -76,14 +77,14 @@ export class CharacterLoader {
     const exact = this.hits.filter((h) => h.name.toLowerCase() === name.toLowerCase());
     if (exact.length === 1 && (this.hits.length === 1 || this.serverId)) return this.load(exact[0]);
     if (this.hits.length === 1) return this.load(this.hits[0]);
-    if (!this.hits.length) return this.status(`No character called "${name}" in this region${this.serverId ? ' and server' : ''}.`, true);
-    this.status(`${this.hits.length} characters found, pick one:`);
+    if (!this.hits.length) return this.status(t.noCharacter(name, !!this.serverId), true);
+    this.status(t.found(this.hits.length));
     results.innerHTML = this.hits
       .map(
         (h, i) => `
         <li><button type="button" data-hit="${i}">
           <strong>${esc(h.name)}</strong>
-          <span>${esc(h.className)} · level ${h.level} · ${esc(h.serverName)}</span>
+          <span>${esc(t.hitLine(className(h.className), h.level, h.serverName))}</span>
         </button></li>`,
       )
       .join('');
@@ -91,14 +92,12 @@ export class CharacterLoader {
 
   private async load(hit: CharacterHit): Promise<void> {
     this.root.querySelector('[data-results]')!.replaceChildren();
-    this.status(`Loading ${hit.name}…`);
+    this.status(t.loading(hit.name));
     try {
       const character = await fetchCharacter(this.region, hit);
       const error = this.onLoad(character);
       if (error) return this.status(error, true);
-      this.status(
-        `Loaded ${hit.name}: ${hit.className}, level ${hit.level}, ${hit.serverName}. Points owned are set to the points spent on the boards; raise them if you have unspent points.`,
-      );
+      this.status(t.loaded(hit.name, className(hit.className), hit.level, hit.serverName));
     } catch (e) {
       this.status((e as Error).message, true);
     }

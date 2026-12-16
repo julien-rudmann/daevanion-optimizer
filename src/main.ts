@@ -20,26 +20,38 @@ import {
   savePriorities,
   type SavedBuild,
 } from './storage.ts';
+import { className, LANG, LANGS, LOCALE, num, setLang, skillName, statName, t } from './i18n.ts';
 import { CharacterLoader } from './ui/character-loader.ts';
 import { esc, skillIconUrl } from './ui/html.ts';
 import { PrioritiesPanel } from './ui/priorities-panel.ts';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 
-const fmtStat = (s: StatBonus): string => `+${+s.value.toFixed(2)}${s.percent ? '%' : ''}`;
+// The header's language toggle, and the parts of the page outside #app.
+document.documentElement.lang = LANG;
+document.querySelector('[data-credits]')!.innerHTML = t.footer;
+const langToggle = document.querySelector<HTMLElement>('[data-lang-toggle]')!;
+langToggle.setAttribute('aria-label', t.langLabel);
+langToggle.innerHTML = LANGS.map(
+  (l) => `<button type="button" data-lang="${l}" lang="${l}" aria-pressed="${l === LANG}" title="${t.langName[l]}">${l.toUpperCase()}</button>`,
+).join('');
+langToggle.addEventListener('click', (ev) => {
+  const lang = (ev.target as HTMLElement).closest<HTMLElement>('[data-lang]')?.dataset.lang;
+  if (lang === 'en' || lang === 'fr') setLang(lang);
+});
 
-const GRADE_LABEL = { common: 'Common', rare: 'Rare', legend: 'Legend', unique: 'Unique' };
+const fmtStat = (s: StatBonus): string => `+${num(s.value)}${s.percent ? '%' : ''}`;
 
 function describeNode(n: BoardNode): string {
-  const what = 'skill' in n ? `${n.skill} +1` : 'stats' in n ? n.stats.map((s) => `${s.name} ${fmtStat(s)}`).join(', ') : '';
-  const cost = ` · ${n.cost} pt${n.cost === 1 ? '' : 's'}`;
-  return n.kind === 'start' ? 'Start' : `${what} (${GRADE_LABEL[n.grade]}${cost})`;
+  if (n.kind === 'start') return t.start;
+  const what = n.kind === 'skill' ? `${skillName(current.id, n.skill)} +1` : n.stats.map((s) => `${statName(s.name)} ${fmtStat(s)}`).join(', ');
+  return `${what} (${t.grade[n.grade]} · ${t.points(n.cost)})`;
 }
 
 if (DATA.errors.length) {
   const panel = document.createElement('section');
   panel.className = 'data-errors';
-  panel.innerHTML = `<h2>Problems in data/ CSV files</h2><ul>${DATA.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`;
+  panel.innerHTML = `<h2>${esc(t.dataErrors)}</h2><ul>${DATA.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`;
   document.body.insertBefore(panel, app);
 }
 
@@ -80,44 +92,46 @@ app.innerHTML = `
   <section class="loader" data-loader></section>
   <section class="board-panel">
     <div class="controls">
-      <label>Class <select data-class>${DATA.classes.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+      <label>${t.classLabel} <select data-class>${DATA.classes
+        .map((c) => `<option value="${esc(c.id)}">${esc(className(c.id))}</option>`)
+        .join('')}</select></label>
     </div>
     <nav class="tabs" data-tabs></nav>
     <div class="compare" data-compare hidden>
       <span>
-        Changes from <strong data-compare-name></strong>'s boards:
-        <span class="key new">open</span> <span class="key reset">reset</span>
+        ${t.changesFrom}
+        <span class="key new">${t.keyOpen}</span> <span class="key reset">${t.keyReset}</span>
         <span class="muted" data-compare-total></span>
       </span>
       <span class="compare-actions">
-        <button type="button" data-action="back-to-game">Back to in-game boards</button>
-        <button type="button" data-action="stop-compare">Stop comparing</button>
+        <button type="button" data-action="back-to-game">${t.backToGame}</button>
+        <button type="button" data-action="stop-compare">${t.stopCompare}</button>
       </span>
     </div>
     <div class="board"></div>
     <p class="board-meta" data-meta></p>
     <div class="actions">
-      <button type="button" data-action="reset">Reset this board</button>
-      <button type="button" data-action="save-build">Save build</button>
-      <button type="button" data-action="copy-link">Copy link to this build</button>
+      <button type="button" data-action="reset">${t.resetBoard}</button>
+      <button type="button" data-action="save-build">${t.saveBuild}</button>
+      <button type="button" data-action="copy-link">${t.copyLink}</button>
     </div>
     <p class="build-status" data-build-status></p>
   </section>
   <aside class="summary">
-    <h3>Points</h3>
+    <h3>${t.pointsTitle}</h3>
     <div data-pools></div>
     <div class="optimize">
-      <button type="button" class="primary" data-action="optimize">Optimize</button>
-      <button type="button" data-action="reset-all">Reset all boards</button>
+      <button type="button" class="primary" data-action="optimize">${t.optimize}</button>
+      <button type="button" data-action="reset-all">${t.resetAll}</button>
     </div>
     <p class="hint" data-optimize-hint></p>
     <ul class="optimize-result" data-optimize-result></ul>
-    <h3>Saved builds</h3>
-    <p class="hint">Saved in this browser. Open one, or reload a page with its id in the address bar (#b=…).</p>
+    <h3>${t.savedBuilds}</h3>
+    <p class="hint">${t.savedBuildsHint}</p>
     <ul class="saved-builds" data-builds></ul>
-    <h3>Stats (all boards)</h3>
+    <h3>${t.statsTitle}</h3>
     <dl data-stats></dl>
-    <h3>Skill levels (all boards)</h3>
+    <h3>${t.skillsTitle}</h3>
     <dl data-skills></dl>
   </aside>
   <section class="priorities" data-priorities></section>
@@ -136,7 +150,7 @@ new CharacterLoader(app.querySelector('[data-loader]')!, loadCharacter);
  */
 function loadCharacter(c: OfficialCharacter): string | undefined {
   const cls = DATA.classes.find((k) => k.name.toLowerCase() === c.className.toLowerCase());
-  if (!cls) return `${c.className} isn't in the planner's data yet.`;
+  if (!cls) return t.notInData(className(c.className));
   const boards: Record<string, string> = {};
   const spent = new Map<string, number>();
   for (const board of cls.boards) {
@@ -144,7 +158,7 @@ function loadCharacter(c: OfficialCharacter): string | undefined {
     if (!nodes) continue; // not unlocked yet
     const graph = new BoardGraph(board);
     const selected = selectionFromOfficial(graph, nodes);
-    if (!selected) return `${c.name}'s ${board.name} board doesn't match the planner's data; it needs re-importing.`;
+    if (!selected) return t.boardMismatch(c.name, board.name);
     if (selected.size > 1) boards[board.id] = encodeSelection(board, selected);
     spent.set(board.pool, (spent.get(board.pool) ?? 0) + graph.cost(selected));
   }
@@ -179,7 +193,7 @@ function loadCharacter(c: OfficialCharacter): string | undefined {
   return undefined;
 }
 
-const poolLabel = (pool: string): string => pool.charAt(0).toUpperCase() + pool.slice(1);
+const poolLabel = (pool: string): string => t.pool[pool] ?? pool.charAt(0).toUpperCase() + pool.slice(1);
 
 /** One row per point pool, with a field for the points the player owns. Built once per class so typing keeps focus. */
 function buildPools(): void {
@@ -189,8 +203,8 @@ function buildPools(): void {
       (pool) => `
       <div class="pool" data-pool="${esc(pool)}">
         <label>
-          <span>${esc(poolLabel(pool))} points owned</span>
-          <input type="number" min="0" step="1" inputmode="numeric" placeholder="No limit" value="${budgets.get(pool) ?? ''}" />
+          <span>${esc(t.pointsOwned(poolLabel(pool)))}</span>
+          <input type="number" min="0" step="1" inputmode="numeric" placeholder="${t.noLimit}" value="${budgets.get(pool) ?? ''}" />
         </label>
         <div class="bar"><div class="bar-fill"></div></div>
         <p class="pool-usage"></p>
@@ -214,7 +228,7 @@ function selectClass(id: string, link?: LinkState): void {
   inGame =
     link && Object.keys(link.game).length
       ? {
-          name: link.name ?? 'Your character',
+          name: link.name ?? t.yourCharacter,
           boards: new Map(
             [...states].map(([id, s]) => {
               const code = link.game[id];
@@ -229,7 +243,7 @@ function selectClass(id: string, link?: LinkState): void {
   tabsEl.innerHTML = current.boards
     .map(
       (b) =>
-        `<button type="button" data-board="${esc(b.id)}">${esc(b.name)}<small>${b.mode === 'both' ? 'PvE+PvP' : b.mode.toUpperCase()}</small><span class="tab-diff" data-diff></span></button>`,
+        `<button type="button" data-board="${esc(b.id)}">${esc(b.name)}<small>${t.mode[b.mode]}</small><span class="tab-diff" data-diff></span></button>`,
     )
     .join('');
   selectBoard(current.boards[0].id);
@@ -266,15 +280,14 @@ function selectBoard(id: string): void {
   for (const tab of tabsEl.querySelectorAll<HTMLElement>('[data-board]')) {
     tab.classList.toggle('active', tab.dataset.board === id);
   }
-  app.querySelector('[data-meta]')!.textContent =
-    `${board.size}×${board.size} · unlocks at level ${board.unlockLevel} · ${graph.cost(graph.byId.keys())} points to complete`;
+  app.querySelector('[data-meta]')!.textContent = t.boardMeta(board.size, board.unlockLevel, graph.cost(graph.byId.keys()));
   render();
 }
 
 function fillList(el: Element, rows: [string, string][]): void {
   el.innerHTML = rows.length
     ? rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')
-    : `<dt class="muted">None yet</dt>`;
+    : `<dt class="muted">${t.noneYet}</dt>`;
 }
 
 // The class and selections live in the URL, so a reload keeps them and the link can be shared.
@@ -291,9 +304,9 @@ function writeHash(): void {
   writtenHash = saved ? `#b=${loadedBuild!.id}` : fullHash;
   history.replaceState(null, '', writtenHash || location.pathname + location.search);
   app.querySelector('[data-build-status]')!.textContent = saved
-    ? `Build ${loadedBuild!.id}, saved in this browser.`
+    ? t.buildSaved(loadedBuild!.id)
     : loadedBuild
-      ? `Changed since build ${loadedBuild.id}; save it to keep these changes.`
+      ? t.buildChanged(loadedBuild.id)
       : '';
   for (const li of app.querySelectorAll<HTMLElement>('[data-builds] li')) {
     li.classList.toggle('current', !!saved && li.dataset.id === loadedBuild!.id);
@@ -317,7 +330,7 @@ function saveBuild(): SavedBuild {
   const existing = builds.find((b) => b.hash === fullHash && sameBudgets(b));
   const build = existing ?? {
     id: newBuildId(builds.map((b) => b.id)),
-    label: current.name + (inGame ? ` · ${inGame.name}` : ''),
+    label: className(current.id) + (inGame ? ` · ${inGame.name}` : ''),
     classId: current.id,
     hash: fullHash,
     budgets: currentBudgets(),
@@ -336,7 +349,7 @@ function renderBuilds(): void {
   list.innerHTML = builds.length
     ? builds
         .map((b) => {
-          const when = new Date(b.savedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+          const when = new Date(b.savedAt).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' });
           const points = Object.values(b.budgets).join(' / ');
           return `
           <li data-id="${esc(b.id)}">
@@ -344,11 +357,11 @@ function renderBuilds(): void {
               <strong>${esc(b.id)}</strong>
               <span>${esc(b.label)} · ${esc(when)}${points ? ` · ${esc(points)} pts` : ''}</span>
             </button>
-            <button type="button" class="build-delete" data-delete-build="${esc(b.id)}" aria-label="Delete build ${esc(b.id)}">×</button>
+            <button type="button" class="build-delete" data-delete-build="${esc(b.id)}" aria-label="${esc(t.deleteBuild(b.id))}">×</button>
           </li>`;
         })
         .join('')
-    : '<li class="muted">None yet. Optimize saves its result here, or use Save build.</li>';
+    : `<li class="muted">${t.noBuilds}</li>`;
 }
 
 /** Shows a saved build: its points owned, then its link. */
@@ -369,7 +382,7 @@ function applyHash(): void {
   if (link.buildId) {
     if (openBuild(link.buildId)) return;
     selectClass(DATA.classes[0].id);
-    resultEl.innerHTML = `<li>Build ${esc(link.buildId)} isn't saved in this browser.</li>`;
+    resultEl.innerHTML = `<li>${esc(t.buildMissing(link.buildId))}</li>`;
     return;
   }
   loadedBuild = undefined;
@@ -400,12 +413,9 @@ function renderComparison(): void {
   bar.hidden = !inGame;
   if (inGame) {
     bar.querySelector('[data-compare-name]')!.textContent = inGame.name;
-    bar.querySelector('[data-compare-total]')!.textContent =
-      opened || reset ? `· ${opened} to open, ${reset} to reset` : '· no changes yet';
+    bar.querySelector('[data-compare-total]')!.textContent = opened || reset ? t.toOpenReset(opened, reset) : t.noChanges;
   }
-  app.querySelector('[data-optimize-hint]')!.textContent = inGame
-    ? `Optimize plans the best boards for the points you own, starting over, and shows what to change on ${inGame.name}'s boards.`
-    : 'Optimize keeps the nodes you picked and spends the points you have left, following your priorities below.';
+  app.querySelector('[data-optimize-hint]')!.textContent = inGame ? t.optimizeHintGame(inGame.name) : t.optimizeHint;
 }
 
 function render(): void {
@@ -442,30 +452,32 @@ function render(): void {
     }
     const note = row.querySelector<HTMLElement>('.pool-note')!;
     note.hidden = !inGame || budget !== inGameSpent;
-    note.textContent = inGame
-      ? `That's only what ${inGame.name} has spent in game. If you have unspent points, enter your total here.`
-      : '';
+    note.textContent = inGame ? t.onlySpent(inGame.name) : '';
     row.querySelector('.pool-usage')!.textContent =
       budget === undefined
-        ? `${spent} spent · ${full} to complete every board`
+        ? t.usageNoLimit(spent, full)
         : spent > budget
-          ? `${spent} spent · ${spent - budget} more than you own`
-          : `${spent} spent · ${budget - spent} left · ${full} to complete every board`;
+          ? t.usageOver(spent, spent - budget)
+          : t.usage(spent, budget - spent, full);
   }
 
   const all: BoardNode[] = [];
   for (const s of states.values()) for (const id of s.selected) all.push(s.graph.byId.get(id)!);
 
-  const t = totals(all);
+  const sum = totals(all);
   fillList(
     app.querySelector('[data-stats]')!,
-    [...t.stats.values()]
-      .sort((a, b) => a.name.localeCompare(b.name) || Number(a.percent) - Number(b.percent))
+    [...sum.stats.values()]
+      .map((s) => ({ ...s, name: statName(s.name) }))
+      .sort((a, b) => a.name.localeCompare(b.name, LOCALE) || Number(a.percent) - Number(b.percent))
       .map((s) => [s.name, fmtStat(s)]),
   );
   fillList(
     app.querySelector('[data-skills]')!,
-    [...t.skills].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, `+${v}`]),
+    [...sum.skills]
+      .map(([k, v]): [string, number] => [skillName(current.id, k), v])
+      .sort(([a], [b]) => a.localeCompare(b, LOCALE))
+      .map(([k, v]) => [k, `+${v}`]),
   );
 }
 
@@ -550,9 +562,12 @@ function runOptimizer(): void {
         if (s.selected.has(n.id)) goldTaken++;
       }
     }
-    let line = `${poolLabel(pool)}: ${goldTaken} of ${gold} gold nodes`;
-    if (res.blocked) line += `. Next: ${res.blocked.target}, ${res.blocked.missing} more point${res.blocked.missing === 1 ? '' : 's'} needed`;
-    else if (budget !== Infinity && budget > res.spent) line += `. ${budget - res.spent} point${budget - res.spent === 1 ? '' : 's'} unused`;
+    let line = t.goldNodes(poolLabel(pool), goldTaken, gold);
+    // The blocked target is a skill (with a goal) or a gold stat.
+    if (res.blocked) {
+      const target = skillGoal.has(res.blocked.target) ? skillName(current.id, res.blocked.target) : statName(res.blocked.target);
+      line += t.next(target, res.blocked.missing);
+    } else if (budget !== Infinity && budget > res.spent) line += t.unused(budget - res.spent);
     lines.push(line);
   }
 
@@ -563,16 +578,17 @@ function runOptimizer(): void {
     const unreachable: string[] = [];
     for (const [skill, goal] of goals) {
       const outside = levelOutsideBoards(sources[skill]);
-      if (outside + (onBoards.get(skill) ?? 0) < goal) unreachable.push(`${skill} (max ${outside + (onBoards.get(skill) ?? 0)})`);
-      else if (outside + (planned.get(skill) ?? 0) < goal) short.push(`${skill} ${outside + (planned.get(skill) ?? 0)} of ${goal}`);
+      const name = skillName(current.id, skill);
+      if (outside + (onBoards.get(skill) ?? 0) < goal) unreachable.push(t.unreachableItem(name, outside + (onBoards.get(skill) ?? 0)));
+      else if (outside + (planned.get(skill) ?? 0) < goal) short.push(t.shortItem(name, outside + (planned.get(skill) ?? 0), goal));
     }
-    if (short.length) lines.push(`Skills short of their goal: ${short.join(', ')}`);
-    if (unreachable.length) lines.push(`Goals the boards can't reach: ${unreachable.join(', ')}`);
-    if (!short.length && !unreachable.length) lines.push('Every skill goal is reached');
+    if (short.length) lines.push(t.short(short.join(', ')));
+    if (unreachable.length) lines.push(t.unreachable(unreachable.join(', ')));
+    if (!short.length && !unreachable.length) lines.push(t.allGoals);
   }
   render();
   const build = saveBuild();
-  lines.push(`Saved as build ${build.id}`);
+  lines.push(t.savedAs(build.id));
   resultEl.innerHTML = lines.map((l) => `<li>${esc(l)}.</li>`).join('');
 }
 
@@ -603,7 +619,7 @@ app.querySelector('[data-action="stop-compare"]')!.addEventListener('click', () 
 
 app.querySelector('[data-action="save-build"]')!.addEventListener('click', () => {
   const build = saveBuild();
-  resultEl.innerHTML = `<li>Saved as build ${esc(build.id)}.</li>`;
+  resultEl.innerHTML = `<li>${esc(t.savedAs(build.id))}.</li>`;
 });
 
 app.querySelector('[data-builds]')!.addEventListener('click', (ev) => {
@@ -627,11 +643,11 @@ app.querySelector('[data-action="copy-link"]')!.addEventListener('click', async 
   try {
     // The full link: a build id only means something in this browser.
     await navigator.clipboard.writeText(location.origin + location.pathname + fullHash);
-    button.textContent = 'Link copied';
+    button.textContent = t.linkCopied;
   } catch {
-    button.textContent = 'Copy the address bar instead';
+    button.textContent = t.copyFailed;
   }
-  setTimeout(() => (button.textContent = 'Copy link to this build'), 2000);
+  setTimeout(() => (button.textContent = t.copyLink), 2000);
 });
 
 // Pasting another build link into the address bar loads it.
@@ -643,4 +659,4 @@ if (DATA.classes.length) {
   renderBuilds();
   applyHash();
 }
-else app.innerHTML = '<p class="muted">No board data yet. Add CSV files under data/.</p>';
+else app.innerHTML = `<p class="muted">${t.noData}</p>`;

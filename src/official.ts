@@ -5,6 +5,8 @@
 // vite.config.ts), a rewrite rule on Render (see render.yaml). The endpoints are the ones the
 // official character pages use; they're undocumented and may change.
 
+import { t } from './i18n.ts';
+
 const SITE = '/official/site';
 const SEARCH = '/official/search';
 const LANG = 'en-US';
@@ -58,11 +60,11 @@ async function get<T>(url: string, tries = 3): Promise<T> {
     try {
       res = await fetch(url);
     } catch {
-      throw new Error("Couldn't reach the official AION 2 site.");
+      throw new Error(t.unreachableSite);
     }
     if (res.ok) return res.json() as Promise<T>;
     const transient = res.status === 404 || res.status >= 500;
-    if (!transient || attempt === tries) throw new Error(`The official AION 2 site answered ${res.status}.`);
+    if (!transient || attempt === tries) throw new Error(t.siteAnswered(res.status));
     await new Promise((r) => setTimeout(r, 400 * attempt));
   }
 }

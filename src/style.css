@@ -52,6 +52,36 @@ body {
   color: var(--accent);
   font-size: 0.85rem;
 }
+/* EN | FR, at the right end of the header. */
+.lang-toggle {
+  display: flex;
+  margin-left: auto;
+  align-self: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.lang-toggle button {
+  padding: 0.25rem 0.6rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.lang-toggle button + button {
+  border-left: 1px solid var(--border);
+}
+.lang-toggle button:hover {
+  color: var(--text);
+}
+.lang-toggle button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #1a1026;
+}
 
 #app {
   display: grid;
