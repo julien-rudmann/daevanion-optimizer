@@ -27,6 +27,9 @@ import { PrioritiesPanel } from './ui/priorities-panel.ts';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 
+/** Classes in the order the dropdown shows them: by name in the page's language. */
+const CLASSES = [...DATA.classes].sort((a, b) => className(a.id).localeCompare(className(b.id), LOCALE));
+
 // The header's language toggle, and the parts of the page outside #app.
 document.documentElement.lang = LANG;
 document.querySelector('[data-credits]')!.innerHTML = t.footer;
@@ -92,7 +95,7 @@ app.innerHTML = `
   <section class="loader" data-loader></section>
   <section class="board-panel">
     <div class="controls">
-      <label>${t.classLabel} <select data-class>${DATA.classes
+      <label>${t.classLabel} <select data-class>${CLASSES
         .map((c) => `<option value="${esc(c.id)}">${esc(className(c.id))}</option>`)
         .join('')}</select></label>
     </div>
@@ -216,7 +219,7 @@ function buildPools(): void {
 
 /** Shows a class, with the selections from a build link if there is one. */
 function selectClass(id: string, link?: LinkState): void {
-  current = DATA.classes.find((c) => c.id === id) ?? DATA.classes[0];
+  current = DATA.classes.find((c) => c.id === id) ?? CLASSES[0];
   app.querySelector<HTMLSelectElement>('[data-class]')!.value = current.id;
   states = new Map(
     current.boards.map((b) => {
@@ -381,12 +384,12 @@ function applyHash(): void {
   const link = parseHash(location.hash);
   if (link.buildId) {
     if (openBuild(link.buildId)) return;
-    selectClass(DATA.classes[0].id);
+    selectClass(CLASSES[0].id);
     resultEl.innerHTML = `<li>${esc(t.buildMissing(link.buildId))}</li>`;
     return;
   }
   loadedBuild = undefined;
-  const cls = DATA.classes.find((c) => c.id === link.classId) ?? DATA.classes[0];
+  const cls = DATA.classes.find((c) => c.id === link.classId) ?? CLASSES[0];
   if (Object.keys(link.levels).length) {
     priorities.skillSources[cls.id] = link.levels;
     savePriorities(priorities);
