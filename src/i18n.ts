@@ -177,6 +177,8 @@ const en = {
   statsHint:
     "Drag a handle outwards for a stat you want more of; Optimize spends what's left after gold nodes and skills on these. Gold nodes are always taken: when points are short, the top ones come first.",
   goldTitle: 'Gold nodes, most wanted first',
+  sortGold: 'Sort A–Z',
+  sortGoldHint: 'Rank these gold nodes alphabetically; Optimize then takes them in that order',
   moveUp: (stat: string) => `Move ${stat} up`,
   moveDown: (stat: string) => `Move ${stat} down`,
   skillGroup: (active: boolean): string => (active ? 'Active skills' : 'Passive skills'),
@@ -305,6 +307,8 @@ const fr: typeof en = {
   statsHint:
     'Tirez une poignée vers l’extérieur pour une stat que vous voulez davantage ; Optimiser y dépense ce qui reste après les nœuds dorés et les compétences. Les nœuds dorés sont toujours pris : quand les points manquent, ceux du haut passent en premier.',
   goldTitle: 'Nœuds dorés, les plus voulus en premier',
+  sortGold: 'Trier A–Z',
+  sortGoldHint: 'Classer ces nœuds dorés par ordre alphabétique ; Optimiser les prendra ensuite dans cet ordre',
   moveUp: (stat) => `Monter ${stat}`,
   moveDown: (stat) => `Descendre ${stat}`,
   skillGroup: (active) => (active ? 'Compétences actives' : 'Compétences passives'),

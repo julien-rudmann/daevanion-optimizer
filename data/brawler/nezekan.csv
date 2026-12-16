@@ -1,0 +1,11 @@
+U:Combat Speed 1.5%,Attack 3,Critical Hit Resist 5,,R:Hold the Line,Critical Hit Resist 5,L:Exploding Fist,,R:Shatter Frontline,Critical Hit 5,U:Cooldown Reduction 1.5%
+Critical Hit 5,,L:Chain Fist,Max MP 50,Defense Bonus 30,,Max MP 50,Defense Bonus 30,Critical Hit Resist 5,,Max MP 50
+R:Mental Conversion,Defense Bonus 30,Max HP 100,,Critical Hit 5,L:Rampage,Max HP 100,,L:Ground Smash,Max HP 100,R:Dominance
+,Max HP 100,,,Critical Hit Resist 5,,Defense Bonus 30,,Attack 3,,Defense Bonus 30
+Max MP 50,Attack 3,L:Roundhouse,Max HP 100,Max MP 50,Attack 3,Critical Hit Resist 5,R:Rampage Boost,Max MP 50,Critical Hit 5,Critical Hit Resist 5
+L:Defiance,,,Defense Bonus 30,,S,,Attack 3,,,L:Typhoon Flurry
+Critical Hit 5,Critical Hit Resist 5,Max HP 100,R:Dominance,Critical Hit 5,Defense Bonus 30,Max HP 100,Max MP 50,L:Flurry,Defense Bonus 30,Max HP 100
+Attack 3,,Defense Bonus 30,,Attack 3,,Critical Hit 5,,,Max MP 50,
+R:Rampage Boost,Max MP 50,L:Shoulder Tackle,,Max MP 50,L:Whirlwind,Critical Hit Resist 5,,Max MP 50,Attack 3,R:Hold the Line
+Max HP 100,,Critical Hit 5,Attack 3,Max HP 100,,Attack 3,Max HP 100,L:Sweeping Kick,,Critical Hit Resist 5
+U:Cooldown Reduction 1.5%,Critical Hit Resist 5,R:Shatter Frontline,,L:Ascending Blow,Critical Hit 5,R:Mental Conversion,,Critical Hit 5,Defense Bonus 30,U:Combat Speed 1.5%

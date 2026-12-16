@@ -4,7 +4,8 @@
 //   node scripts/import-skill-icons.ts
 //
 // Skill names come from data/<class>/*.csv, so run it after scripts/import-boards.ts adds skills.
-// Icons already downloaded are kept.
+// Icons already downloaded are kept. Brawler's came from the official site instead (its icons
+// field, converted to 256px WebP), as TalentBuilds hadn't uploaded them yet.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseCsv } from '../src/data/csv.ts';
@@ -36,6 +37,7 @@ for (const entry of readdirSync(DATA_DIR, { withFileTypes: true })) {
   // Skill cells are an R:/L: grade prefix and a name without a value.
   const skills = new Set<string>();
   for (const file of readdirSync(join(DATA_DIR, cls))) {
+    if (!file.endsWith('.csv')) continue; // data/i18n holds translations, not boards
     for (const row of parseCsv(readFileSync(join(DATA_DIR, cls, file), 'utf8'))) {
       for (const text of row) {
         const m = /^[RL]:(.*[^\d%])$/.exec(text);
@@ -55,15 +57,23 @@ for (const entry of readdirSync(DATA_DIR, { withFileTypes: true })) {
   }
 }
 
+let missing = 0;
 // A few at a time, to go easy on their server.
 for (let i = 0; i < downloads.length; i += 4) {
   await Promise.all(
     downloads.slice(i, i + 4).map(async ({ url, file }) => {
       const res = await fetch(url);
+      // Some icons they list aren't uploaded (a few of Brawler's, at first); the app then shows
+      // the plain node, and a later run picks the icon up.
+      if (res.status === 404) {
+        console.warn(`! Icon missing on their server: ${url}`);
+        missing++;
+        return;
+      }
       if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, Buffer.from(await res.arrayBuffer()));
     }),
   );
 }
-console.log(`Downloaded ${downloads.length} skill icons.`);
+console.log(`Downloaded ${downloads.length - missing} skill icons${missing ? `, ${missing} missing` : ''}.`);

@@ -247,6 +247,30 @@
       "Survival Willpower": "Volonté de survie",
       "Earth's Promise": "Promesse de la terre",
       "Raging Spell": "Sort de fureur"
+    },
+    "brawler": {
+      "Shatter Frontline": "Percée frontale",
+      "Hold the Line": "Maintien de la ligne",
+      "Exploding Fist": "Poing explosif",
+      "Mental Conversion": "Conversion mentale",
+      "Chain Fist": "Poing enchaîné",
+      "Dominance": "Domination",
+      "Rampage": "Déchaînement",
+      "Ground Smash": "Coup puissant au sol",
+      "Roundhouse": "Coup de pied volant",
+      "Defiance": "Dissipation de choc",
+      "Rampage Boost": "Boost du déchaînement",
+      "Typhoon Flurry": "Rafale du typhon",
+      "Flurry": "Frappe successive",
+      "Whirlwind": "Tourbillon",
+      "Shoulder Tackle": "Plaquage à l'épaule",
+      "Ascending Blow": "Coup ascendant",
+      "Sweeping Kick": "Coup de pied balayé",
+      "Revitalization Contract": "Pacte de revitalisation",
+      "Massive Rage": "Rage colossale",
+      "Impact Blow": "Coup d'impact",
+      "Lightweight": "Allègement",
+      "Impact Hit": "Coup de choc"
     }
   }
 }

@@ -18,6 +18,7 @@ import { join } from 'node:path';
 const SITE = 'https://aion2.plaync.com';
 const SEARCH = 'https://api-search.plaync.com/aion2global/search/v2/character';
 const REGION = 'eu';
+const OTHER_REGIONS = ['nae', 'naw', 'as', 'la'];
 const LANG = 'en-US';
 const FR = 'fr-FR';
 const DATA_DIR = join(import.meta.dirname, '..', 'data');
@@ -130,22 +131,27 @@ for (const p of frClasses) {
 }
 const classes = [...new Set(classOf.values())];
 
-// One level-45 character per class, from searches for common letters.
+// One level-45 character per class, from searches for common letters. Boards are the same in every
+// global region, so a class with no level-45 character in Europe is looked for in the others
+// (the first level-45 Brawler turned up in North America West).
 interface Found {
   characterId: string;
   serverId: number;
+  region: string;
 }
 const reference = new Map<string, Found>();
-search: for (const keyword of ['a', 'e', 'i', 'o', 'n', 'l', 'r', 's']) {
-  for (let page = 1; page <= 5; page++) {
-    const url = `${SEARCH}?keyword=${keyword}&serverId=&page=${page}&size=40&region=${REGION}&localeInfo=${LANG}`;
-    const { list } = await get<{ list: (Found & { pcId: number; level: number })[] }>(url);
-    for (const c of list) {
-      const cls = classOf.get(c.pcId);
-      if (cls && c.level >= 45 && !reference.has(cls)) reference.set(cls, c);
+search: for (const region of [REGION, ...OTHER_REGIONS]) {
+  for (const keyword of ['a', 'e', 'i', 'o', 'u', 'n', 'l', 'r', 's', 't', 'k', 'm']) {
+    for (let page = 1; page <= 10; page++) {
+      const url = `${SEARCH}?keyword=${keyword}&serverId=&page=${page}&size=40&region=${region}&localeInfo=${LANG}`;
+      const { list } = await get<{ list: { characterId: string; serverId: number; pcId: number; level: number }[] }>(url);
+      for (const c of list) {
+        const cls = classOf.get(c.pcId);
+        if (cls && c.level >= 45 && !reference.has(cls)) reference.set(cls, { ...c, region });
+      }
+      if (reference.size === classes.length) break search;
+      if (list.length < 40) break;
     }
-    if (reference.size === classes.length) break search;
-    if (list.length < 40) break;
   }
 }
 // A class too new to have a level-45 character yet (Brawler, at first) is skipped until it has one.
@@ -162,9 +168,9 @@ const boardList = readFileSync(join(DATA_DIR, 'boards.csv'), 'utf8')
 
 const statNames = new Set<string>();
 for (const cls of classes.filter((c) => reference.has(c))) {
-  const { characterId, serverId } = reference.get(cls)!;
+  const { characterId, serverId, region } = reference.get(cls)!;
   // Search results come URL-encoded already.
-  const q = `region=${REGION}&lang=${LANG}&serverId=${serverId}&characterId=${characterId}`;
+  const q = `region=${region}&lang=${LANG}&serverId=${serverId}&characterId=${characterId}`;
   const info = await get<{ daevanion: { boardList: { id: number; name: string }[] } }>(`${SITE}/api/character/info?${q}`);
   const dir = join(DATA_DIR, cls.toLowerCase());
   mkdirSync(dir, { recursive: true });

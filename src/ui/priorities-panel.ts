@@ -94,7 +94,10 @@ export class PrioritiesPanel {
           <section class="mode-column" data-column="${m}">
             <h4>${t.modeLabel[m]}</h4>
             <div class="radar" data-radar="${m}"></div>
-            <h5>${t.goldTitle}</h5>
+            <div class="gold-head">
+              <h5>${t.goldTitle}</h5>
+              <button type="button" class="link-button" data-sort-gold="${m}" title="${esc(t.sortGoldHint)}">${t.sortGold}</button>
+            </div>
             <ol class="gold-list" data-gold="${m}"></ol>
           </section>`,
         ).join('')}</div>
@@ -306,6 +309,14 @@ export class PrioritiesPanel {
           this.renderMode(mode);
         }
         this.save();
+      } else if (btn.dataset.sortGold) {
+        // Re-ranks the gold nodes alphabetically, by their names as shown.
+        const mode = btn.dataset.sortGold as Mode;
+        this.prio[mode].goldOrder = goldStats(this.boards(mode)).sort((a, b) =>
+          statName(a).localeCompare(statName(b), LOCALE),
+        );
+        this.save();
+        this.renderMode(mode);
       } else if (btn.dataset.move) {
         const mode = btn.dataset.mode as Mode;
         const gold = orderGold(this.prio[mode].goldOrder, goldStats(this.boards(mode)));
