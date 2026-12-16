@@ -1,0 +1,11 @@
+U:Combat Speed 1.5%,Attack 3,Critical Hit Resist 5,,R:Warding Shield,Critical Hit Resist 5,L:Annihilate,,R:Punishing Benediction,Critical Hit 5,U:Cooldown Reduction 1.5%
+Critical Hit 5,,L:Judgment,Max MP 50,Defense Bonus 30,,Max MP 50,Defense Bonus 30,Critical Hit Resist 5,,Max MP 50
+R:Enhance Health,Defense Bonus 30,Max HP 100,,Critical Hit 5,L:Poach,Max HP 100,,L:Warding Strike,Max HP 100,R:Ironclad Defense
+,Max HP 100,,,Critical Hit Resist 5,,Defense Bonus 30,,Attack 3,,Defense Bonus 30
+Max MP 50,Attack 3,L:Pummel,Max HP 100,Max MP 50,Attack 3,Critical Hit Resist 5,R:Guarding Seal,Max MP 50,Critical Hit 5,Critical Hit Resist 5
+L:Defiance,,,Defense Bonus 30,,S,,Attack 3,,,L:Flash Rampage
+Critical Hit 5,Critical Hit Resist 5,Max HP 100,R:Ironclad Defense,Critical Hit 5,Defense Bonus 30,Max HP 100,Max MP 50,L:Vicious Strike,Defense Bonus 30,Max HP 100
+Attack 3,,Defense Bonus 30,,Attack 3,,Critical Hit 5,,,Max MP 50,
+R:Guarding Seal,Max MP 50,L:Shield Rush,,Max MP 50,L:Shield Smite,Critical Hit Resist 5,,Max MP 50,Attack 3,R:Warding Shield
+Max HP 100,,Critical Hit 5,Attack 3,Max HP 100,,Attack 3,Max HP 100,L:Debilitating Smash,,Critical Hit Resist 5
+U:Cooldown Reduction 1.5%,Critical Hit Resist 5,R:Punishing Benediction,,L:Punishment,Critical Hit 5,R:Enhance Health,,Critical Hit 5,Defense Bonus 30,U:Combat Speed 1.5%

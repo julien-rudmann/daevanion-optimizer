@@ -1,0 +1,22 @@
+{
+  "name": "daevanion-optimizer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vitest run && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "import:boards": "node scripts/import-boards.ts",
+    "import:icons": "node scripts/import-skill-icons.ts"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.2",
+    "vite": "^8.3.0",
+    "vitest": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

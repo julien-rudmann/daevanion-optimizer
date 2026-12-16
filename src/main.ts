@@ -1,0 +1,646 @@
+import './style.css';
+import { DATA } from './data/index.ts';
+import { BoardGraph, totals } from './model/board.ts';
+import { buildHash, decodeSelection, encodeSelection, parseHash, type LinkState } from './model/link.ts';
+import { selectionFromOfficial } from './model/official-board.ts';
+import { optimize } from './model/optimizer.ts';
+import { isGold, levelOutsideBoards } from './model/priorities.ts';
+import type { BoardNode, ClassData, StatBonus } from './model/types.ts';
+import type { OfficialCharacter } from './official.ts';
+import {
+  loadBudgets,
+  loadBuilds,
+  loadCharacterBudgets,
+  loadPriorities,
+  MAX_SAVED_BUILDS,
+  newBuildId,
+  saveBudgets,
+  saveBuilds,
+  saveCharacterBudgets,
+  savePriorities,
+  type SavedBuild,
+} from './storage.ts';
+import { CharacterLoader } from './ui/character-loader.ts';
+import { esc, skillIconUrl } from './ui/html.ts';
+import { PrioritiesPanel } from './ui/priorities-panel.ts';
+
+const app = document.querySelector<HTMLElement>('#app')!;
+
+const fmtStat = (s: StatBonus): string => `+${+s.value.toFixed(2)}${s.percent ? '%' : ''}`;
+
+const GRADE_LABEL = { common: 'Common', rare: 'Rare', legend: 'Legend', unique: 'Unique' };
+
+function describeNode(n: BoardNode): string {
+  const what = 'skill' in n ? `${n.skill} +1` : 'stats' in n ? n.stats.map((s) => `${s.name} ${fmtStat(s)}`).join(', ') : '';
+  const cost = ` · ${n.cost} pt${n.cost === 1 ? '' : 's'}`;
+  return n.kind === 'start' ? 'Start' : `${what} (${GRADE_LABEL[n.grade]}${cost})`;
+}
+
+if (DATA.errors.length) {
+  const panel = document.createElement('section');
+  panel.className = 'data-errors';
+  panel.innerHTML = `<h2>Problems in data/ CSV files</h2><ul>${DATA.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`;
+  document.body.insertBefore(panel, app);
+}
+
+// Per class: the graph and selected node ids of each board, keyed by board id.
+interface BoardState {
+  graph: BoardGraph;
+  selected: Set<string>;
+}
+let current: ClassData;
+let states = new Map<string, BoardState>();
+let activeBoard = '';
+/** A loaded character's boards as they are in game; the plan is shown as changes against them. */
+let inGame: { name: string; boards: Map<string, Set<string>> } | undefined;
+const budgets = loadBudgets();
+/** Points owned the player entered for each loaded character, so a new load doesn't lose them. */
+const characterBudgets = loadCharacterBudgets();
+const characterKey = (classId: string, name: string): string => `${classId}:${name}`;
+/** Builds saved in this browser, most recent first. */
+let builds = loadBuilds();
+/** The saved build on screen, if any; the address bar shows its id while nothing has changed. */
+let loadedBuild: SavedBuild | undefined;
+const priorities = loadPriorities();
+
+/** Points spent in a pool across all of the current class's boards. */
+function spentIn(pool: string): number {
+  let spent = 0;
+  for (const s of states.values()) if (s.graph.board.pool === pool) spent += s.graph.cost(s.selected);
+  return spent;
+}
+
+/** Whether the pool still has room for a node, given the points the player said they own. */
+function affordable(pool: string, cost: number): boolean {
+  const budget = budgets.get(pool);
+  return budget === undefined || spentIn(pool) + cost <= budget;
+}
+
+app.innerHTML = `
+  <section class="loader" data-loader></section>
+  <section class="board-panel">
+    <div class="controls">
+      <label>Class <select data-class>${DATA.classes.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+    </div>
+    <nav class="tabs" data-tabs></nav>
+    <div class="compare" data-compare hidden>
+      <span>
+        Changes from <strong data-compare-name></strong>'s boards:
+        <span class="key new">open</span> <span class="key reset">reset</span>
+        <span class="muted" data-compare-total></span>
+      </span>
+      <span class="compare-actions">
+        <button type="button" data-action="back-to-game">Back to in-game boards</button>
+        <button type="button" data-action="stop-compare">Stop comparing</button>
+      </span>
+    </div>
+    <div class="board"></div>
+    <p class="board-meta" data-meta></p>
+    <div class="actions">
+      <button type="button" data-action="reset">Reset this board</button>
+      <button type="button" data-action="save-build">Save build</button>
+      <button type="button" data-action="copy-link">Copy link to this build</button>
+    </div>
+    <p class="build-status" data-build-status></p>
+  </section>
+  <aside class="summary">
+    <h3>Points</h3>
+    <div data-pools></div>
+    <div class="optimize">
+      <button type="button" class="primary" data-action="optimize">Optimize</button>
+      <button type="button" data-action="reset-all">Reset all boards</button>
+    </div>
+    <p class="hint" data-optimize-hint></p>
+    <ul class="optimize-result" data-optimize-result></ul>
+    <h3>Saved builds</h3>
+    <p class="hint">Saved in this browser. Open one, or reload a page with its id in the address bar (#b=…).</p>
+    <ul class="saved-builds" data-builds></ul>
+    <h3>Stats (all boards)</h3>
+    <dl data-stats></dl>
+    <h3>Skill levels (all boards)</h3>
+    <dl data-skills></dl>
+  </aside>
+  <section class="priorities" data-priorities></section>
+`;
+
+const boardEl = app.querySelector<HTMLElement>('.board')!;
+const tabsEl = app.querySelector<HTMLElement>('[data-tabs]')!;
+const poolsEl = app.querySelector<HTMLElement>('[data-pools]')!;
+const resultEl = app.querySelector<HTMLElement>('[data-optimize-result]')!;
+const panel = new PrioritiesPanel(app.querySelector('[data-priorities]')!, priorities);
+new CharacterLoader(app.querySelector('[data-loader]')!, loadCharacter);
+
+/**
+ * Shows a character from the official site: their opened nodes and current skill levels. It goes
+ * through the character's build link, so the address bar ends up with a link to their build.
+ */
+function loadCharacter(c: OfficialCharacter): string | undefined {
+  const cls = DATA.classes.find((k) => k.name.toLowerCase() === c.className.toLowerCase());
+  if (!cls) return `${c.className} isn't in the planner's data yet.`;
+  const boards: Record<string, string> = {};
+  const spent = new Map<string, number>();
+  for (const board of cls.boards) {
+    const nodes = c.boards[board.name];
+    if (!nodes) continue; // not unlocked yet
+    const graph = new BoardGraph(board);
+    const selected = selectionFromOfficial(graph, nodes);
+    if (!selected) return `${c.name}'s ${board.name} board doesn't match the planner's data; it needs re-importing.`;
+    if (selected.size > 1) boards[board.id] = encodeSelection(board, selected);
+    spent.set(board.pool, (spent.get(board.pool) ?? 0) + graph.cost(selected));
+  }
+  // The site doesn't publish unspent points: points owned start at what's spent on the boards,
+  // or at what the player entered for this character before, if that's more.
+  const remembered = characterBudgets[characterKey(cls.id, c.name)] ?? {};
+  for (const pool of new Set(cls.boards.map((b) => b.pool))) {
+    budgets.set(pool, Math.max(spent.get(pool) ?? 0, remembered[pool] ?? 0));
+  }
+  saveBudgets(budgets);
+  const skills = new Set(cls.boards.flatMap((b) => b.nodes.flatMap((n) => (n.kind === 'skill' ? [n.skill] : []))));
+  // The site gives each skill's total level and the shares of gear and Arcana; the rest that
+  // isn't from the boards is the character's own (base) level.
+  const fromBoards = skillCounts(
+    cls.boards.map((b) => {
+      const graph = new BoardGraph(b);
+      return [graph, boards[b.id] ? decodeSelection(graph, boards[b.id]) : new Set([graph.startId])];
+    }),
+  );
+  const levels = Object.fromEntries(
+    Object.entries(c.skillLevels)
+      .filter(([skill]) => skills.has(skill))
+      .map(([skill, total]) => {
+        const gear = c.skillGear[skill] ?? 0;
+        const arcana = c.skillArcana[skill] ?? 0;
+        return [skill, { base: Math.max(0, total - gear - arcana - (fromBoards.get(skill) ?? 0)), gear, arcana }];
+      }),
+  );
+  const hash = buildHash({ classId: cls.id, boards, game: boards, name: c.name, levels });
+  history.replaceState(null, '', hash);
+  applyHash();
+  return undefined;
+}
+
+const poolLabel = (pool: string): string => pool.charAt(0).toUpperCase() + pool.slice(1);
+
+/** One row per point pool, with a field for the points the player owns. Built once per class so typing keeps focus. */
+function buildPools(): void {
+  const pools = [...new Set(current.boards.map((b) => b.pool))];
+  poolsEl.innerHTML = pools
+    .map(
+      (pool) => `
+      <div class="pool" data-pool="${esc(pool)}">
+        <label>
+          <span>${esc(poolLabel(pool))} points owned</span>
+          <input type="number" min="0" step="1" inputmode="numeric" placeholder="No limit" value="${budgets.get(pool) ?? ''}" />
+        </label>
+        <div class="bar"><div class="bar-fill"></div></div>
+        <p class="pool-usage"></p>
+        <p class="pool-note" hidden></p>
+      </div>`,
+    )
+    .join('');
+}
+
+/** Shows a class, with the selections from a build link if there is one. */
+function selectClass(id: string, link?: LinkState): void {
+  current = DATA.classes.find((c) => c.id === id) ?? DATA.classes[0];
+  app.querySelector<HTMLSelectElement>('[data-class]')!.value = current.id;
+  states = new Map(
+    current.boards.map((b) => {
+      const graph = new BoardGraph(b);
+      const code = link?.boards[b.id];
+      return [b.id, { graph, selected: code ? decodeSelection(graph, code) : new Set([graph.startId]) }];
+    }),
+  );
+  inGame =
+    link && Object.keys(link.game).length
+      ? {
+          name: link.name ?? 'Your character',
+          boards: new Map(
+            [...states].map(([id, s]) => {
+              const code = link.game[id];
+              return [id, code ? decodeSelection(s.graph, code) : new Set([s.graph.startId])];
+            }),
+          ),
+        }
+      : undefined;
+  buildPools();
+  panel.setClass(current);
+  resultEl.replaceChildren();
+  tabsEl.innerHTML = current.boards
+    .map(
+      (b) =>
+        `<button type="button" data-board="${esc(b.id)}">${esc(b.name)}<small>${b.mode === 'both' ? 'PvE+PvP' : b.mode.toUpperCase()}</small><span class="tab-diff" data-diff></span></button>`,
+    )
+    .join('');
+  selectBoard(current.boards[0].id);
+}
+
+function selectBoard(id: string): void {
+  activeBoard = id;
+  const { graph } = states.get(id)!;
+  const board = graph.board;
+  boardEl.style.setProperty('--size', String(board.size));
+  boardEl.replaceChildren();
+  // One cell per grid square; empty squares keep the layout aligned.
+  for (let y = 0; y < board.size; y++) {
+    for (let x = 0; x < board.size; x++) {
+      const n = graph.byId.get(`${x},${y}`);
+      if (!n) {
+        boardEl.append(Object.assign(document.createElement('div'), { className: 'cell-empty' }));
+        continue;
+      }
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = n.kind === 'start' ? 'node start' : `node ${n.kind} ${n.grade}`;
+      cell.dataset.id = n.id;
+      cell.title = describeNode(n);
+      cell.setAttribute('aria-label', describeNode(n));
+      if (n.kind === 'skill') {
+        const img = Object.assign(document.createElement('img'), { src: skillIconUrl(current.id, n.skill), alt: '', loading: 'lazy' });
+        img.addEventListener('error', () => img.remove()); // no icon: keep the plain node
+        cell.append(img);
+      }
+      boardEl.append(cell);
+    }
+  }
+  for (const tab of tabsEl.querySelectorAll<HTMLElement>('[data-board]')) {
+    tab.classList.toggle('active', tab.dataset.board === id);
+  }
+  app.querySelector('[data-meta]')!.textContent =
+    `${board.size}×${board.size} · unlocks at level ${board.unlockLevel} · ${graph.cost(graph.byId.keys())} points to complete`;
+  render();
+}
+
+function fillList(el: Element, rows: [string, string][]): void {
+  el.innerHTML = rows.length
+    ? rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')
+    : `<dt class="muted">None yet</dt>`;
+}
+
+// The class and selections live in the URL, so a reload keeps them and the link can be shared.
+let writtenHash = '';
+/** The full link to what's on screen, even while the address bar shows a build id. */
+let fullHash = '';
+function writeHash(): void {
+  const boards: Record<string, string> = {};
+  for (const [id, s] of states) if (s.selected.size > 1) boards[id] = encodeSelection(s.graph.board, s.selected);
+  const game: Record<string, string> = {};
+  for (const [id, sel] of inGame?.boards ?? []) if (sel.size > 1) game[id] = encodeSelection(states.get(id)!.graph.board, sel);
+  fullHash = buildHash({ classId: current.id, boards, game, name: inGame?.name, levels: {} });
+  const saved = loadedBuild && loadedBuild.hash === fullHash && sameBudgets(loadedBuild);
+  writtenHash = saved ? `#b=${loadedBuild!.id}` : fullHash;
+  history.replaceState(null, '', writtenHash || location.pathname + location.search);
+  app.querySelector('[data-build-status]')!.textContent = saved
+    ? `Build ${loadedBuild!.id}, saved in this browser.`
+    : loadedBuild
+      ? `Changed since build ${loadedBuild.id}; save it to keep these changes.`
+      : '';
+  for (const li of app.querySelectorAll<HTMLElement>('[data-builds] li')) {
+    li.classList.toggle('current', !!saved && li.dataset.id === loadedBuild!.id);
+  }
+}
+
+/** The pools of the current class with the points owned in them, as saved with a build. */
+function currentBudgets(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const pool of new Set(current.boards.map((b) => b.pool))) {
+    const v = budgets.get(pool);
+    if (v !== undefined) out[pool] = v;
+  }
+  return out;
+}
+
+const sameBudgets = (b: SavedBuild): boolean => JSON.stringify(b.budgets) === JSON.stringify(currentBudgets());
+
+/** Saves what's on screen as a build (or reuses an identical saved one) and returns it. */
+function saveBuild(): SavedBuild {
+  const existing = builds.find((b) => b.hash === fullHash && sameBudgets(b));
+  const build = existing ?? {
+    id: newBuildId(builds.map((b) => b.id)),
+    label: current.name + (inGame ? ` · ${inGame.name}` : ''),
+    classId: current.id,
+    hash: fullHash,
+    budgets: currentBudgets(),
+    savedAt: new Date().toISOString(),
+  };
+  builds = [build, ...builds.filter((b) => b !== build)].slice(0, MAX_SAVED_BUILDS);
+  saveBuilds(builds);
+  loadedBuild = build;
+  renderBuilds();
+  writeHash();
+  return build;
+}
+
+function renderBuilds(): void {
+  const list = app.querySelector<HTMLElement>('[data-builds]')!;
+  list.innerHTML = builds.length
+    ? builds
+        .map((b) => {
+          const when = new Date(b.savedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+          const points = Object.values(b.budgets).join(' / ');
+          return `
+          <li data-id="${esc(b.id)}">
+            <button type="button" class="build-open" data-open-build="${esc(b.id)}">
+              <strong>${esc(b.id)}</strong>
+              <span>${esc(b.label)} · ${esc(when)}${points ? ` · ${esc(points)} pts` : ''}</span>
+            </button>
+            <button type="button" class="build-delete" data-delete-build="${esc(b.id)}" aria-label="Delete build ${esc(b.id)}">×</button>
+          </li>`;
+        })
+        .join('')
+    : '<li class="muted">None yet. Optimize saves its result here, or use Save build.</li>';
+}
+
+/** Shows a saved build: its points owned, then its link. */
+function openBuild(id: string): boolean {
+  const build = builds.find((b) => b.id === id);
+  if (!build) return false;
+  for (const [pool, v] of Object.entries(build.budgets)) budgets.set(pool, v);
+  saveBudgets(budgets);
+  loadedBuild = build;
+  const link = parseHash(build.hash);
+  selectClass(build.classId, link);
+  return true;
+}
+
+/** Loads the build in the URL; a character link also fills in current skill levels. */
+function applyHash(): void {
+  const link = parseHash(location.hash);
+  if (link.buildId) {
+    if (openBuild(link.buildId)) return;
+    selectClass(DATA.classes[0].id);
+    resultEl.innerHTML = `<li>Build ${esc(link.buildId)} isn't saved in this browser.</li>`;
+    return;
+  }
+  loadedBuild = undefined;
+  const cls = DATA.classes.find((c) => c.id === link.classId) ?? DATA.classes[0];
+  if (Object.keys(link.levels).length) {
+    priorities.skillSources[cls.id] = link.levels;
+    savePriorities(priorities);
+  }
+  selectClass(cls.id, link);
+}
+
+/** How the plan differs from the in-game boards: per tab, and in total in the comparison bar. */
+function renderComparison(): void {
+  let opened = 0;
+  let reset = 0;
+  for (const tab of tabsEl.querySelectorAll<HTMLElement>('[data-board]')) {
+    const id = tab.dataset.board!;
+    const plan = states.get(id)!.selected;
+    const was = inGame?.boards.get(id);
+    const add = was ? [...plan].filter((n) => !was.has(n)).length : 0;
+    const drop = was ? [...was].filter((n) => !plan.has(n)).length : 0;
+    opened += add;
+    reset += drop;
+    tab.querySelector('[data-diff]')!.innerHTML =
+      (add ? `<b class="new">+${add}</b>` : '') + (drop ? `<b class="reset">−${drop}</b>` : '');
+  }
+  const bar = app.querySelector<HTMLElement>('[data-compare]')!;
+  bar.hidden = !inGame;
+  if (inGame) {
+    bar.querySelector('[data-compare-name]')!.textContent = inGame.name;
+    bar.querySelector('[data-compare-total]')!.textContent =
+      opened || reset ? `· ${opened} to open, ${reset} to reset` : '· no changes yet';
+  }
+  app.querySelector('[data-optimize-hint]')!.textContent = inGame
+    ? `Optimize plans the best boards for the points you own, starting over, and shows what to change on ${inGame.name}'s boards.`
+    : 'Optimize keeps the nodes you picked and spends the points you have left, following your priorities below.';
+}
+
+function render(): void {
+  writeHash();
+  panel.setBoardLevels(skillCounts([...states.values()].map((s) => [s.graph, s.selected])));
+  const { graph, selected } = states.get(activeBoard)!;
+  for (const cell of boardEl.querySelectorAll<HTMLElement>('.node')) {
+    const id = cell.dataset.id!;
+    const reachable = graph.canSelect(selected, id);
+    const canPay = affordable(graph.board.pool, graph.byId.get(id)!.cost);
+    cell.classList.toggle('selected', selected.has(id));
+    cell.classList.toggle('available', reachable && canPay);
+    cell.classList.toggle('unaffordable', reachable && !canPay);
+    const was = inGame?.boards.get(activeBoard);
+    cell.classList.toggle('plan-new', !!was && selected.has(id) && !was.has(id));
+    cell.classList.toggle('plan-reset', !!was && !selected.has(id) && was.has(id));
+  }
+  renderComparison();
+
+  for (const row of poolsEl.querySelectorAll<HTMLElement>('[data-pool]')) {
+    const pool = row.dataset.pool!;
+    const spent = spentIn(pool);
+    let full = 0;
+    for (const s of states.values()) if (s.graph.board.pool === pool) full += s.graph.cost(s.graph.byId.keys());
+    const budget = budgets.get(pool);
+    const cap = budget ?? full;
+    row.classList.toggle('over', budget !== undefined && spent > budget);
+    row.querySelector<HTMLElement>('.bar-fill')!.style.width = `${cap ? Math.min(100, (spent / cap) * 100) : 0}%`;
+    // The site doesn't publish unspent points, so a loaded character's points owned may be too low.
+    let inGameSpent = 0;
+    for (const [id, sel] of inGame?.boards ?? []) {
+      const s = states.get(id)!;
+      if (s.graph.board.pool === pool) inGameSpent += s.graph.cost(sel);
+    }
+    const note = row.querySelector<HTMLElement>('.pool-note')!;
+    note.hidden = !inGame || budget !== inGameSpent;
+    note.textContent = inGame
+      ? `That's only what ${inGame.name} has spent in game. If you have unspent points, enter your total here.`
+      : '';
+    row.querySelector('.pool-usage')!.textContent =
+      budget === undefined
+        ? `${spent} spent · ${full} to complete every board`
+        : spent > budget
+          ? `${spent} spent · ${spent - budget} more than you own`
+          : `${spent} spent · ${budget - spent} left · ${full} to complete every board`;
+  }
+
+  const all: BoardNode[] = [];
+  for (const s of states.values()) for (const id of s.selected) all.push(s.graph.byId.get(id)!);
+
+  const t = totals(all);
+  fillList(
+    app.querySelector('[data-stats]')!,
+    [...t.stats.values()]
+      .sort((a, b) => a.name.localeCompare(b.name) || Number(a.percent) - Number(b.percent))
+      .map((s) => [s.name, fmtStat(s)]),
+  );
+  fillList(
+    app.querySelector('[data-skills]')!,
+    [...t.skills].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, `+${v}`]),
+  );
+}
+
+boardEl.addEventListener('click', (ev) => {
+  const id = (ev.target as HTMLElement).closest<HTMLElement>('.node')?.dataset.id;
+  const state = states.get(activeBoard)!;
+  if (!id) return;
+  if (state.selected.has(id)) state.selected = state.graph.deselect(state.selected, id);
+  else if (state.graph.canSelect(state.selected, id) && affordable(state.graph.board.pool, state.graph.byId.get(id)!.cost))
+    state.selected.add(id);
+  else return;
+  render();
+});
+
+poolsEl.addEventListener('input', (ev) => {
+  const input = ev.target as HTMLInputElement;
+  const pool = input.closest<HTMLElement>('[data-pool]')?.dataset.pool;
+  if (!pool) return;
+  const value = Number(input.value);
+  if (input.value === '' || !Number.isInteger(value) || value < 0) budgets.delete(pool);
+  else budgets.set(pool, value);
+  saveBudgets(budgets);
+  if (inGame) {
+    characterBudgets[characterKey(current.id, inGame.name)] = currentBudgets();
+    saveCharacterBudgets(characterBudgets);
+  }
+  render();
+});
+
+tabsEl.addEventListener('click', (ev) => {
+  const id = (ev.target as HTMLElement).closest<HTMLElement>('[data-board]')?.dataset.board;
+  if (id) selectBoard(id);
+});
+
+app.querySelector<HTMLSelectElement>('[data-class]')!.addEventListener('change', (ev) => {
+  selectClass((ev.target as HTMLSelectElement).value);
+});
+
+/** Skill levels the given selections grant, per skill. */
+function skillCounts(selections: Iterable<[BoardGraph, ReadonlySet<string>]>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [graph, selected] of selections) {
+    for (const id of selected) {
+      const n = graph.byId.get(id)!;
+      if (n.kind === 'skill') counts.set(n.skill, (counts.get(n.skill) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * Runs the optimizer on each point pool and reports how far it got. With a loaded character it
+ * plans from scratch for the points owned, so the board shows what to reset and what to open.
+ */
+function runOptimizer(): void {
+  const lines: string[] = [];
+  const fromScratch = !!inGame;
+  const startOf = (s: BoardState): Set<string> => (fromScratch ? new Set([s.graph.startId]) : s.selected);
+  // A skill's goal is reached on the boards: base, gear and Arcana count as they are.
+  const sources = priorities.skillSources[current.id] ?? {};
+  const goals = Object.entries(priorities.skillGoal[current.id] ?? {});
+  const skillGoal = new Map(goals.map(([skill, goal]) => [skill, Math.max(0, goal - levelOutsideBoards(sources[skill]))]));
+
+  for (const pool of new Set(current.boards.map((b) => b.pool))) {
+    const entries = [...states.values()].filter((s) => s.graph.board.pool === pool);
+    const mode = entries[0].graph.board.mode;
+    const budget = budgets.get(pool) ?? Infinity;
+    const res = optimize({
+      boards: entries.map((s) => ({ graph: s.graph, selected: startOf(s) })),
+      budget,
+      priorities: priorities[mode],
+      skillGoal,
+    });
+    entries.forEach((s, i) => (s.selected = res.selected[i]));
+
+    let gold = 0;
+    let goldTaken = 0;
+    for (const s of entries) {
+      for (const n of s.graph.board.nodes) {
+        if (!isGold(n)) continue;
+        gold++;
+        if (s.selected.has(n.id)) goldTaken++;
+      }
+    }
+    let line = `${poolLabel(pool)}: ${goldTaken} of ${gold} gold nodes`;
+    if (res.blocked) line += `. Next: ${res.blocked.target}, ${res.blocked.missing} more point${res.blocked.missing === 1 ? '' : 's'} needed`;
+    else if (budget !== Infinity && budget > res.spent) line += `. ${budget - res.spent} point${budget - res.spent === 1 ? '' : 's'} unused`;
+    lines.push(line);
+  }
+
+  if (goals.length) {
+    const planned = skillCounts([...states.values()].map((s) => [s.graph, s.selected]));
+    const onBoards = skillCounts([...states.values()].map((s) => [s.graph, new Set(s.graph.byId.keys())]));
+    const short: string[] = [];
+    const unreachable: string[] = [];
+    for (const [skill, goal] of goals) {
+      const outside = levelOutsideBoards(sources[skill]);
+      if (outside + (onBoards.get(skill) ?? 0) < goal) unreachable.push(`${skill} (max ${outside + (onBoards.get(skill) ?? 0)})`);
+      else if (outside + (planned.get(skill) ?? 0) < goal) short.push(`${skill} ${outside + (planned.get(skill) ?? 0)} of ${goal}`);
+    }
+    if (short.length) lines.push(`Skills short of their goal: ${short.join(', ')}`);
+    if (unreachable.length) lines.push(`Goals the boards can't reach: ${unreachable.join(', ')}`);
+    if (!short.length && !unreachable.length) lines.push('Every skill goal is reached');
+  }
+  render();
+  const build = saveBuild();
+  lines.push(`Saved as build ${build.id}`);
+  resultEl.innerHTML = lines.map((l) => `<li>${esc(l)}.</li>`).join('');
+}
+
+app.querySelector('[data-action="optimize"]')!.addEventListener('click', runOptimizer);
+
+app.querySelector('[data-action="reset-all"]')!.addEventListener('click', () => {
+  for (const s of states.values()) s.selected = new Set([s.graph.startId]);
+  resultEl.replaceChildren();
+  render();
+});
+
+app.querySelector('[data-action="reset"]')!.addEventListener('click', () => {
+  const state = states.get(activeBoard)!;
+  state.selected = new Set([state.graph.startId]);
+  render();
+});
+
+app.querySelector('[data-action="back-to-game"]')!.addEventListener('click', () => {
+  for (const [id, sel] of inGame?.boards ?? []) states.get(id)!.selected = new Set(sel);
+  resultEl.replaceChildren();
+  render();
+});
+
+app.querySelector('[data-action="stop-compare"]')!.addEventListener('click', () => {
+  inGame = undefined;
+  render();
+});
+
+app.querySelector('[data-action="save-build"]')!.addEventListener('click', () => {
+  const build = saveBuild();
+  resultEl.innerHTML = `<li>Saved as build ${esc(build.id)}.</li>`;
+});
+
+app.querySelector('[data-builds]')!.addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement;
+  const open = t.closest<HTMLElement>('[data-open-build]')?.dataset.openBuild;
+  const del = t.closest<HTMLElement>('[data-delete-build]')?.dataset.deleteBuild;
+  if (open) {
+    resultEl.replaceChildren();
+    openBuild(open);
+  } else if (del) {
+    builds = builds.filter((b) => b.id !== del);
+    saveBuilds(builds);
+    if (loadedBuild?.id === del) loadedBuild = undefined;
+    renderBuilds();
+    writeHash();
+  }
+});
+
+app.querySelector('[data-action="copy-link"]')!.addEventListener('click', async (ev) => {
+  const button = ev.currentTarget as HTMLButtonElement;
+  try {
+    // The full link: a build id only means something in this browser.
+    await navigator.clipboard.writeText(location.origin + location.pathname + fullHash);
+    button.textContent = 'Link copied';
+  } catch {
+    button.textContent = 'Copy the address bar instead';
+  }
+  setTimeout(() => (button.textContent = 'Copy link to this build'), 2000);
+});
+
+// Pasting another build link into the address bar loads it.
+window.addEventListener('hashchange', () => {
+  if (location.hash !== writtenHash) applyHash();
+});
+
+if (DATA.classes.length) {
+  renderBuilds();
+  applyHash();
+}
+else app.innerHTML = '<p class="muted">No board data yet. Add CSV files under data/.</p>';
